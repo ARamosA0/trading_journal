@@ -14,6 +14,7 @@ x-backend-environment: &backend-environment
   SMTP_FROM: ${SMTP_FROM:-no-reply@tradevault.example}
   SMTP_AUTH: ${SMTP_AUTH:-true}
   SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+  ALERTS_MARKET_DATA_ENABLED: ${ALERTS_MARKET_DATA_ENABLED:-true}
 
 services:
   db:

@@ -10,4 +10,5 @@ public interface PriceAlertRepository extends JpaRepository<PriceAlert, String> 
     List<PriceAlert> findByUser_IdOrderByCreatedAtDesc(String userId);
     Optional<PriceAlert> findByIdAndUser_Id(String id, String userId);
     List<PriceAlert> findByUser_IdAndStatus(String userId, PriceAlertStatus status);
+    List<PriceAlert> findByStatus(PriceAlertStatus status);
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../authContext/context";
+import SupportPopover from "./SupportPopover";
 
 type SidebarProps = {
     isOpen?: boolean;
@@ -145,6 +146,7 @@ export default function Sidebar({ isOpen = false, onClose }: SidebarProps) {
 
             <div className="border-t border-[var(--border)] p-4">
                 <div className="space-y-1">
+                        <SupportPopover collapsed={collapsed} />
                         {itemsAccount.map((item, key) => item.href === "/logout" ? (
                             <button
                                 type="button"

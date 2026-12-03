@@ -13,7 +13,9 @@ npm run dev
 npm run preview
 ```
 
-Por tanto, `npm test` no está disponible hasta instalar y configurar un runner.
+Por tanto, `npm test` no está disponible hasta instalar y configurar un runner. Hasta entonces, la verificación de un cambio de frontend es `npm run lint`, `npm run build` y una prueba manual en el navegador.
+
+El resto de este documento es la **propuesta** de configuración; los archivos y scripts que menciona todavía no existen.
 
 ## 2. Stack recomendado
 
@@ -188,6 +190,13 @@ Para una prueba aislada de una función también se puede usar `vi.mock`, pero M
 - Abre el detalle desde la tabla.
 - Recarga la lista después de crear, editar o eliminar.
 
+### Cuenta seleccionada
+
+- `Journal`, `Dashboard` y `OpenTrades` envían el `accountId` seleccionado.
+- Vuelven a consultar al recibir `ACCOUNT_SELECTION_EVENT`.
+- Si no hay selección válida, usan la primera cuenta de `GET /api/accounts`.
+- `Import trades` selecciona la cuenta antes de abrir el selector de archivos.
+
 ### `OpenTrades`
 
 - Carga `GET /api/trades/open`.
@@ -231,22 +240,30 @@ Crear `Frontend/playwright.config.ts`:
 ```ts
 import { defineConfig, devices } from '@playwright/test';
 
+// Con Compose levantado: E2E_BASE_URL=http://localhost:3000 npx playwright test
+const externalBaseURL = process.env.E2E_BASE_URL;
+
 export default defineConfig({
   testDir: './e2e',
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: externalBaseURL ?? 'http://localhost:5173',
     trace: 'on-first-retry',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    command: 'npm run dev -- --host 0.0.0.0',
-    url: 'http://127.0.0.1:5173',
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: externalBaseURL
+    ? undefined
+    : {
+        command: 'npm run dev',
+        url: 'http://localhost:5173',
+        reuseExistingServer: !process.env.CI,
+      },
 });
 ```
 
-El puerto debe coincidir con el entorno real. En Docker, el frontend se publica como `http://localhost:3000`, pero el servidor Vite interno escucha en `5173`.
+Hay dos formas de ejecutar:
+
+- **Vite en el host:** Playwright arranca `npm run dev` en `5173`. El backend debe estar disponible en `VITE_PROXY_TARGET` (por defecto `http://127.0.0.1:8080`).
+- **Compose:** el frontend se publica en `http://localhost:3000` (Vite escucha en `5173` dentro del contenedor). Definir `E2E_BASE_URL` para que Playwright no arranque otro servidor.
 
 Ejemplo:
 
@@ -254,7 +271,7 @@ Ejemplo:
 import { test, expect } from '@playwright/test';
 
 test('opens the partial close dialog', async ({ page }) => {
-  await page.goto('/journal/open-trades');
+  await page.goto('/opentrades');
   await page.getByRole('button', { name: 'Close' }).first().click();
   await expect(page.getByRole('dialog', { name: /close position/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /partial/i })).toBeVisible();
@@ -307,11 +324,16 @@ npm run build
 
 ## 12. Criterio de aceptación
 
-Un cambio de frontend debe pasar como mínimo:
+Hoy, un cambio de frontend debe pasar como mínimo:
 
 ```bash
 npm run lint
 npm run build
+```
+
+Cuando Vitest esté configurado, se añade:
+
+```bash
 npm run test:run
 ```
 

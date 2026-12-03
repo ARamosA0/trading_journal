@@ -9,6 +9,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoField;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 final class TradeImportValues {
   private static final List<DateTimeFormatter> DATE_FORMATS =
@@ -21,6 +22,9 @@ final class TradeImportValues {
           dateTimeFormatter("d.M.uuuu H:mm:ss"),
           dateTimeFormatter("d/M/uuuu H:mm:ss"),
           dateTimeFormatter("M/d/uuuu h:mm:ss a"));
+
+  // "1,234" can be 1234 (grouping) or 1.234 (decimal comma); guessing would import a wrong value.
+  private static final Pattern AMBIGUOUS_COMMA = Pattern.compile("[+-]?[1-9]\\d{0,2},\\d{3}");
 
   private TradeImportValues() {}
 
@@ -101,6 +105,16 @@ final class TradeImportValues {
       if (unit != null && value.toUpperCase(Locale.ROOT).endsWith(unit.toUpperCase(Locale.ROOT))) {
         value = value.substring(0, value.length() - unit.length()).trim();
       }
+      if (AMBIGUOUS_COMMA.matcher(value).matches()) {
+        throw row.invalid(
+            header
+                + " value "
+                + value
+                + " is ambiguous; write it as "
+                + value.replace(",", "")
+                + " or "
+                + value.replace(',', '.'));
+      }
       return new BigDecimal(normalizeDecimal(value));
     } catch (NumberFormatException exception) {
       throw row.invalid(header + " must be a decimal number");
@@ -128,7 +142,7 @@ final class TradeImportValues {
         }
         return value.replace(",", "");
       }
-      // shortcut: a lone comma means decimal, use both separators to disambiguate grouped integers.
+      // A lone comma is the decimal separator; decimal() rejects the ambiguous "1,234" form first.
       return value.replace(',', '.');
     }
     return value;

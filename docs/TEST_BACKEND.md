@@ -2,7 +2,9 @@
 
 ## 1. Alcance
 
-El backend es una aplicación Spring Boot 4 con Java 17, Spring Web MVC, Spring Data JPA, Spring Security, JWT y PostgreSQL.
+El backend es una aplicación Spring Boot 4 (código Java 17, compilado y ejecutado con JDK 21 en Docker) con Spring Web MVC, Spring Data JPA, Spring Security, JWT y PostgreSQL.
+
+Hoy la suite es casi toda unitaria (servicios con Mockito) más una prueba de arranque de contexto. El inventario actual con número de tests por clase está en [`backend-authentication-and-testing.md`](backend-authentication-and-testing.md#10-cómo-ejecutar-las-pruebas).
 
 Las pruebas backend deben comprobar:
 
@@ -26,19 +28,35 @@ Las dependencias están en `Backend/pom.xml`, especialmente `spring-boot-starter
 
 ## 3. Estructura
 
-Los tests deben ubicarse en:
+Estructura actual:
 
 ```text
 Backend/src/test/java/com/portfolio/portfolio/
 ├── PortfolioApplicationTests.java
+├── controller/
+│   └── ApiExceptionHandlerTest.java
 ├── message/
 │   └── MessageCatalogTest.java
 ├── security/
 │   └── JwtServiceTest.java
 └── service/
+    ├── AccountProviderBackfillTest.java
+    ├── AccountServiceTest.java
     ├── AuthServiceTest.java
-    └── TradeServiceTest.java
+    ├── GoogleAuthServiceTest.java
+    ├── PriceAlertMarketPollerTest.java
+    ├── PriceAlertServiceTest.java
+    ├── TradeServiceTest.java
+    ├── marketdata/
+    │   └── BitgetMarketDataClientTest.java
+    └── tradeimport/
+        ├── TradeImportAdapterTest.java
+        ├── TradeImportFileReaderTest.java
+        ├── TradeImportServiceTest.java
+        └── TradeImportValuesTest.java
 ```
+
+Sin cobertura todavía: controllers (salvo `ApiExceptionHandler`), `JwtAuthenticationFilter`, el stream SSE y CRUD de alertas, y el flujo de archivos repetidos de la importación.
 
 Convenciones:
 
@@ -111,7 +129,7 @@ class TradeControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private TradeService tradeService;
 
     @Test
@@ -131,7 +149,9 @@ class TradeControllerTest {
 }
 ```
 
-La configuración exacta de autenticación puede requerir un `SecurityMockMvcConfigurers.springSecurity()` y un `@Import(SecurityConfig.class)` según el test.
+En Spring Boot 4, `@MockBean` ya no existe: usar `@MockitoBean` (`org.springframework.test.context.bean.override.mockito`). La configuración exacta de autenticación puede requerir `SecurityMockMvcConfigurers.springSecurity()` e `@Import(SecurityConfig.class)`; como `SecurityConfig` depende de `JwtAuthenticationFilter`, ese filtro también debe importarse o mockearse.
+
+Controllers sin pruebas que conviene cubrir primero: `TradeImportController` (multipart, límite de 10 MB con `413`, acceso sin JWT), `AuthController` (códigos HTTP y atributos de cookie) y `PriceAlertController`.
 
 ### 4.3 Pruebas de integración
 
@@ -159,8 +179,10 @@ Los tests de integración de autenticación deberían cubrir:
 
 - Crea el trade con estado `OPEN`.
 - Normaliza el símbolo a mayúsculas.
-- Usa la cuenta activa del usuario.
-- Crea `Main account` si el usuario no tiene cuenta activa.
+- Usa la cuenta indicada si es del usuario y tiene proveedor.
+- Sin `accountId`, usa la primera cuenta `ACTIVE` con proveedor.
+- Responde `400` si no hay cuenta con proveedor; nunca crea cuentas automáticamente.
+- Rechaza cuentas heredadas sin proveedor.
 - Rechaza símbolo vacío, dirección ausente, precio negativo o cantidad no positiva.
 
 ### Edición
@@ -176,6 +198,7 @@ Los tests de integración de autenticación deberían cubrir:
 - Guarda `closeAt`.
 - Acumula el P&L enviado.
 - Conserva la cantidad cerrada en el registro final.
+- Responde `409` si el trade ya no está `OPEN`.
 
 ### Cierre parcial
 
@@ -214,14 +237,17 @@ La suite actual ejecuta las pruebas dentro del contenedor backend y usa PostgreS
 
 ### Suite completa desde `Backend/`
 
-Si PostgreSQL está disponible en el host y la URL está configurada correctamente:
+Si PostgreSQL está disponible en el host (por ejemplo con `docker compose up -d db`):
 
 ```bash
 cd Backend
+SPRING_DATASOURCE_USERNAME=<usuario> \
+SPRING_DATASOURCE_PASSWORD=<contraseña> \
+JWT_SECRET=<secreto-base64> \
 ./mvnw test
 ```
 
-El valor configurado por defecto usa el hostname `db`, por lo que normalmente se recomienda el comando Docker.
+Fuera de Compose, la URL por defecto es `jdbc:postgresql://localhost:5432/app_db`; usuario, contraseña y `JWT_SECRET` no tienen valor por defecto y deben venir del entorno. Dentro de Compose, el backend usa el hostname `db`. Si `Backend/target/` quedó con archivos de root de un contenedor antiguo, corregir su propiedad antes de usar Maven en el host.
 
 ### Una clase específica
 
@@ -244,6 +270,7 @@ docker compose --profile development exec -T backend mvn -DskipTests compile
 ## 7. Diagnóstico de fallos
 
 - `Connection refused`: iniciar PostgreSQL con `docker compose up -d db`.
+- `PortfolioApplicationTests` falla al resolver `${JWT_SECRET}` o la datasource: exportar las variables indicadas en la sección 6 o ejecutar dentro del contenedor.
 - `Permission denied` en `Backend/target`: ejecutar Maven dentro del contenedor o corregir la propiedad del directorio generado.
 - Fallo por datos previos: revisar el volumen PostgreSQL y aislar los datos del test.
 - Fallo de constructor Lombok: comprobar el constructor vacío JPA y los constructores usados por `@Builder`.

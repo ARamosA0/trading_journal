@@ -164,6 +164,10 @@ function Accounts() {
     setImportingAccountId(account.id);
     try {
       const result = await importTrades(account.id, file);
+      if (result.skipped) {
+        setImportMessage(`This file was already imported into ${account.name} on ${new Date(result.importedAt).toLocaleString()}. No trades were added.`);
+        return;
+      }
       setImportMessage(`${result.importedCount} trades imported into ${account.name}.`);
       try {
         setAccounts(await getAccounts());

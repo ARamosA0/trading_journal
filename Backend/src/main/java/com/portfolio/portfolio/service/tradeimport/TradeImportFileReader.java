@@ -3,6 +3,7 @@ package com.portfolio.portfolio.service.tradeimport;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -151,8 +152,12 @@ public class TradeImportFileReader {
     if (cell == null) {
       return "";
     }
-    if (cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
-      return DateUtil.getLocalDateTime(cell.getNumericCellValue()).toString();
+    if (cell.getCellType() == CellType.NUMERIC) {
+      if (DateUtil.isCellDateFormatted(cell)) {
+        return DateUtil.getLocalDateTime(cell.getNumericCellValue()).toString();
+      }
+      // Use the stored number: the display format can round it or add thousands separators.
+      return BigDecimal.valueOf(cell.getNumericCellValue()).stripTrailingZeros().toPlainString();
     }
     return formatter.formatCellValue(cell).trim();
   }

@@ -105,6 +105,17 @@ CREATE TABLE trade (
   deleted_at TIMESTAMP
 );
 
+CREATE TABLE trade_import_batch (
+  id CHAR(26) PRIMARY KEY,
+  account_id CHAR(26) NOT NULL REFERENCES account(id),
+  file_hash VARCHAR(64) NOT NULL,
+  file_name VARCHAR(255),
+  provider VARCHAR(32) NOT NULL,
+  imported_count INTEGER NOT NULL,
+  created_at TIMESTAMP NOT NULL,
+  CONSTRAINT uk_trade_import_batch_account_hash UNIQUE (account_id, file_hash)
+);
+
 CREATE TABLE trade_img (
   id CHAR(26) PRIMARY KEY,
   trade_id CHAR(26) NOT NULL REFERENCES trade(id),

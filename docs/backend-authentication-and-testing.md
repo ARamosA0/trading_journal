@@ -11,25 +11,46 @@ Este documento describe la implementación actual del backend de Trading Journal
 - Mensajes de éxito y error en varios idiomas.
 - Pruebas unitarias de los servicios.
 
-El backend está implementado con Spring Boot, Spring Web MVC, Spring Data JPA, Spring Security, JWT y PostgreSQL.
+El backend está implementado con Spring Boot 4, Spring Web MVC, Spring Data JPA, Spring Security, JWT y PostgreSQL.
+
+Documentos relacionados:
+
+- [`refresh-tokens.md`](refresh-tokens.md): cookie de refresh, rotación y revocación en detalle.
+- [`auth-guards.md`](auth-guards.md): sesión, guards de rutas e interceptores en el frontend.
+- [`TEST_BACKEND.md`](TEST_BACKEND.md): guía para escribir y ejecutar pruebas backend.
 
 ## 2. Estructura relevante
 
 | Ubicación | Responsabilidad |
 | --- | --- |
-| `Backend/src/main/java/com/portfolio/portfolio/controller` | Endpoints HTTP y códigos de estado. |
-| `Backend/src/main/java/com/portfolio/portfolio/service/AuthService.java` | Reglas de registro, login, refresh, logout y revocación. |
+| `Backend/src/main/java/com/portfolio/portfolio/controller/AuthController.java` | Endpoints `/auth/**`, códigos de estado y cookies. |
+| `Backend/src/main/java/com/portfolio/portfolio/service/AuthService.java` | Reglas de registro, login, refresh, logout, revocación y recuperación de contraseña. |
+| `Backend/src/main/java/com/portfolio/portfolio/service/GoogleAuthService.java` | Validación del ID token de Google y conversión a sesión propia. |
 | `Backend/src/main/java/com/portfolio/portfolio/security/JwtService.java` | Creación y lectura de JWT, hash de refresh tokens. |
+| `Backend/src/main/java/com/portfolio/portfolio/security/JwtAuthenticationFilter.java` | Lectura del header `Authorization` y carga del principal. |
+| `Backend/src/main/java/com/portfolio/portfolio/security/SecurityConfig.java` | Rutas públicas, CORS, sesión stateless y BCrypt. |
 | `Backend/src/main/java/com/portfolio/portfolio/message/MessageCatalog.java` | Catálogo central de códigos y traducciones. |
 | `Backend/src/main/java/com/portfolio/portfolio/entity/User.java` | Persistencia de usuarios y restricciones de base de datos. |
+| `Backend/src/main/java/com/portfolio/portfolio/entity/RefreshToken.java` | Hash, expiración, revocación y “Remember me” de cada refresh token. |
 | `Backend/src/main/java/com/portfolio/portfolio/entity/PasswordResetToken.java` | Hash, expiración y uso único de tokens de recuperación. |
-| `Backend/src/main/java/com/portfolio/portfolio/service/GoogleAuthService.java` | Validación del ID token de Google y conversión a sesión propia. |
-| `Backend/src/main/java/com/portfolio/portfolio/repository` | Acceso a usuarios y refresh tokens. |
-| `Backend/src/test/java/com/portfolio/portfolio/service/AuthServiceTest.java` | Pruebas unitarias de `AuthService`. |
-| `Backend/src/test/java/com/portfolio/portfolio/security/JwtServiceTest.java` | Pruebas unitarias de `JwtService`. |
-| `Backend/src/test/java/com/portfolio/portfolio/service/GoogleAuthServiceTest.java` | Pruebas de validación del ID token de Google. |
-| `Backend/src/test/java/com/portfolio/portfolio/service/TradeServiceTest.java` | Pruebas de servicio de operaciones. |
-| `Backend/src/test/java/com/portfolio/portfolio/message/MessageCatalogTest.java` | Pruebas del catálogo multidioma. |
+| `Backend/src/main/java/com/portfolio/portfolio/repository` | Acceso a usuarios, refresh tokens y tokens de recuperación. |
+
+Las pruebas se describen en la [sección 9](#9-pruebas-implementadas).
+
+### 2.1 Resumen de endpoints
+
+Todos los endpoints de `/auth/**` son públicos en `SecurityConfig`; el resto de rutas exige JWT.
+
+| Endpoint | Éxito | Errores principales |
+| --- | --- | --- |
+| `POST /auth/register` | `200` + `REGISTER_SUCCESS` | `400` `VALIDATION_ERROR`/`WEAK_PASSWORD`; `409` `EMAIL_ALREADY_EXISTS`/`USERNAME_ALREADY_EXISTS`/`REGISTRATION_CONFLICT` |
+| `POST /auth/login` | `200` + `LOGIN_SUCCESS` + cookie | `401` `INVALID_CREDENTIALS` |
+| `POST /auth/google` | `200` + `LOGIN_SUCCESS` + cookie | `401` `INVALID_GOOGLE_CREDENTIAL`; `503` `GOOGLE_AUTH_UNAVAILABLE` |
+| `POST /auth/refresh` | `200` + `REFRESH_SUCCESS` + cookie nueva | `401` `SESSION_EXPIRED` |
+| `POST /auth/logout` | `200` + `LOGOUT_SUCCESS` + cookie borrada | — (idempotente) |
+| `POST /auth/revoke` | `204` + cookie borrada | — (no revela si el token existía) |
+| `POST /auth/password/forgot` | `202` + `PASSWORD_RESET_REQUEST_ACCEPTED` | — (respuesta siempre igual) |
+| `POST /auth/password/reset` | `200` + `PASSWORD_RESET_SUCCESS` + cookie borrada | `400` `VALIDATION_ERROR`/`WEAK_PASSWORD`/`INVALID_PASSWORD_RESET_TOKEN` |
 
 ## 3. Flujo de registro
 
@@ -69,7 +90,9 @@ La verificación de aplicación mejora el mensaje para el usuario. La restricci�
 
 La contraseña se guarda únicamente después de pasar la validación y se cifra mediante `PasswordEncoder` con BCrypt. Nunca se guarda la contraseña original.
 
-Después de crear el usuario, el servicio genera un access token y lo devuelve junto con los datos básicos del usuario.
+Después de crear el usuario con rol `USER`, el servicio genera un access token y lo devuelve junto con los datos básicos del usuario.
+
+El registro **no** crea refresh token ni cookie. El frontend no usa ese access token: muestra el mensaje de éxito y pide iniciar sesión, que es el paso que crea la sesión persistente.
 
 ## 4. Flujo de login
 
@@ -151,9 +174,9 @@ que se habilite SMTP.
 
 ## 6. Logout y revocación
 
-`POST /auth/logout` revoca el refresh token recibido, si existe, y limpia la cookie `refreshToken`.
+`POST /auth/logout` revoca el refresh token recibido, si existe, limpia la cookie `refreshToken` y responde `200` con `LOGOUT_SUCCESS`.
 
-`POST /auth/revoke` revoca todos los refresh tokens del usuario asociado al token actual. Esta operación es útil para cerrar todas las sesiones.
+`POST /auth/revoke` revoca todos los refresh tokens del usuario asociado al token actual, limpia la cookie y responde `204`. Sirve para cerrar todas las sesiones.
 
 El logout es tolerante a un token inexistente o vacío. El frontend limpia siempre el estado local y redirige al landing page `/`.
 
@@ -172,6 +195,10 @@ El servicio también permite extraer cada claim y genera refresh tokens aleatori
 
 El secreto HS256 se carga exclusivamente desde `JWT_SECRET`, en Base64, y debe
 contener al menos 256 bits. No se deja un secreto por defecto en el código.
+
+`JwtAuthenticationFilter` convierte el rol en la autoridad `ROLE_<rol>`. Los
+endpoints pueden restringirse con `@PreAuthorize("hasRole('ADMIN')")`; hoy el
+único que lo hace es `GET /api/usuarios`, que es un stub sin lógica.
 
 ## 8. Catálogo de mensajes
 
@@ -331,7 +358,8 @@ Cubre:
 | `AccountServiceTest` | Alta con proveedor, moneda `USDT`, rechazo sin proveedor y asignación a cuentas heredadas. |
 | `AccountProviderBackfillTest` | Backfill de etiquetas `SimpleFX` y `Bitget`. |
 | `TradeImportAdapterTest` | Mapeo de columnas, direcciones y P&L de SimpleFX y Bitget. |
-| `TradeImportFileReaderTest` | CSV con BOM, XLSX, cabeceras duplicadas y filas inconsistentes. |
+| `TradeImportFileReaderTest` | CSV con BOM, XLSX (valor almacenado, no formato visible), cabeceras duplicadas y filas inconsistentes. |
+| `TradeImportValuesTest` | Separadores decimales/de miles y rechazo de números ambiguos (`1,234`). |
 | `TradeImportServiceTest` | Persistencia, atomicidad, cuenta sin proveedor y moneda incompatible. |
 | `ApiExceptionHandlerTest` | Respuestas `{"message": ...}` con el código HTTP original. |
 
@@ -355,12 +383,27 @@ Para ejecutar una clase específica:
 ./mvnw -Dtest=AuthServiceTest test
 ```
 
-Resultado actual de la suite implementada:
+Resultado de la última ejecución registrada (26 de noviembre de 2026): 75 tests,
+0 fallos, 0 errores y 0 omitidos.
 
-- 57 tests ejecutados.
-- 0 fallos.
-- 0 errores.
-- 0 tests omitidos.
+| Clase | Tests |
+| --- | --- |
+| `AuthServiceTest` | 18 |
+| `TradeServiceTest` | 14 |
+| `JwtServiceTest` | 5 |
+| `MessageCatalogTest` | 5 |
+| `AccountServiceTest` | 4 |
+| `TradeImportFileReaderTest` | 5 |
+| `TradeImportAdapterTest` | 4 |
+| `TradeImportServiceTest` | 4 |
+| `TradeImportValuesTest` | 2 |
+| `BitgetMarketDataClientTest` | 3 |
+| `PriceAlertMarketPollerTest` | 3 |
+| `PriceAlertServiceTest` | 2 |
+| `GoogleAuthServiceTest` | 2 |
+| `ApiExceptionHandlerTest` | 2 |
+| `AccountProviderBackfillTest` | 1 |
+| `PortfolioApplicationTests` | 1 |
 
 ## 11. Cómo agregar un nuevo mensaje
 
@@ -422,5 +465,9 @@ También se deben revisar antes de producción:
 - Eliminar la declaración duplicada de `spring-boot-devtools` en `pom.xml`.
 - Usar migraciones versionadas en lugar de depender solamente de `ddl-auto=update`.
 - Activar `AUTH_COOKIE_SECURE=true` al servir sobre HTTPS.
+- Añadir el origen de producción a CORS: `SecurityConfig` solo permite hoy
+  `localhost`/`127.0.0.1` en los puertos `3000` y `5173`.
+- Retirar los endpoints de ejemplo `GET /check/saludo*` (`SaludoController`) y el
+  stub `GET /api/usuarios` si no se van a usar.
 - Proteger y limitar solicitudes de login y recuperación con rate limiting antes
   de exponer el servicio públicamente.

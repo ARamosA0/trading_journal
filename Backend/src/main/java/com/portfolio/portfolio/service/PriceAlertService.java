@@ -16,8 +16,10 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -92,6 +94,21 @@ public class PriceAlertService {
         alertRepository.findByUser_IdAndStatus(user.getId(), PriceAlertStatus.ACTIVE).stream()
                 .filter(alert -> alert.getInstrument().equalsIgnoreCase(instrument))
                 .forEach(alert -> evaluate(alert, currentPrice));
+    }
+
+    @Transactional(readOnly = true)
+    public Set<String> activeInstruments() {
+        return alertRepository.findByStatus(PriceAlertStatus.ACTIVE).stream()
+                .map(PriceAlert::getInstrument)
+                .collect(Collectors.toSet());
+    }
+
+    /** Evaluates every user's active alerts whose instrument has a price in the map. */
+    public void applyMarketPrices(Map<String, BigDecimal> pricesByInstrument) {
+        for (PriceAlert alert : alertRepository.findByStatus(PriceAlertStatus.ACTIVE)) {
+            BigDecimal price = pricesByInstrument.get(alert.getInstrument());
+            if (price != null) evaluate(alert, price(price));
+        }
     }
 
     private void evaluate(PriceAlert alert, BigDecimal currentPrice) {
