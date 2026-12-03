@@ -58,6 +58,42 @@ class TradeImportFileReaderTest {
   }
 
   @Test
+  void readsXlsxNumbersAsStoredInsteadOfAsDisplayed() throws Exception {
+    byte[] workbookBytes;
+    try (XSSFWorkbook workbook = new XSSFWorkbook();
+        ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+      var sheet = workbook.createSheet("Position History");
+      var header = sheet.createRow(0);
+      header.createCell(0).setCellValue("Closed value");
+      header.createCell(1).setCellValue("Realized PnL");
+      var data = sheet.createRow(1);
+      var grouped = workbook.createCellStyle();
+      grouped.setDataFormat(workbook.createDataFormat().getFormat("#,##0"));
+      var closedValue = data.createCell(0);
+      closedValue.setCellValue(1234);
+      closedValue.setCellStyle(grouped);
+      var rounded = workbook.createCellStyle();
+      rounded.setDataFormat(workbook.createDataFormat().getFormat("0.00"));
+      var realizedPnl = data.createCell(1);
+      realizedPnl.setCellValue(2.869595064);
+      realizedPnl.setCellStyle(rounded);
+      workbook.write(output);
+      workbookBytes = output.toByteArray();
+    }
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file",
+            "position-history.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            workbookBytes);
+
+    ImportTable table = reader.read(file);
+
+    assertEquals("1234", table.rows().get(0).value("Closed value"));
+    assertEquals("2.869595064", table.rows().get(0).value("Realized PnL"));
+  }
+
+  @Test
   void reportsDuplicateHeadersInsteadOfGenericReadFailure() {
     MockMultipartFile file =
         new MockMultipartFile(
